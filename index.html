@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cessna Explorer</title>
+<style>
+:root{color-scheme:dark;--panel:#142536;--line:#34516a;--text:#eaf4fb;--muted:#a9bdcc}
+*{box-sizing:border-box}body{margin:0;background:#091521;color:var(--text);font:15px system-ui,Arial,sans-serif}
+main{max-width:1050px;margin:auto;padding:18px}
+h1{margin:0;font-size:clamp(25px,5vw,38px)}.sub{color:var(--muted);margin:4px 0 16px}
+.hud{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.stat,.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px}
+.stat span{display:block;color:#a9d8f4;font-size:11px;letter-spacing:.08em}.stat b{font:700 19px ui-monospace,monospace}
+.stage{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#8ac8e8}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/9}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;background:#061523bb}
+#overlay .dialog{max-width:390px}#overlay h2{font-size:30px;margin:0 0 8px}#overlay p{color:#d2e2ec}
+button{border:1px solid #45627a;border-radius:9px;padding:11px 13px;background:#1b3449;color:white;font-weight:650;cursor:pointer}
+button:hover{background:#294b65}button:active{transform:translateY(1px)}
+.primary{background:#e5f3ff;color:#10283b;border-color:#e5f3ff}
+.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1}
+.info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.small{color:var(--muted);font-size:12px;line-height:1.5;margin-top:12px}
+@media(max-width:550px){main{padding:10px}.hud{grid-template-columns:repeat(2,1fr)}.info{grid-template-columns:1fr 1fr}.stat b{font-size:16px}.controls button{padding:13px 5px}}
+</style>
+</head>
+<body>
+<main>
+ <h1>✈️ Cessna Explorer</h1>
+ <p class="sub">An endless arcade flight over a procedurally generated world.</p>
+ <section class="hud">
+  <div class="stat"><span>ALTITUDE</span><b id="alt">3,500 ft</b></div>
+  <div class="stat"><span>AIRSPEED</span><b id="speed">110 kts</b></div>
+  <div class="stat"><span>HEADING</span><b id="heading">090°</b></div>
+  <div class="stat"><span>DISTANCE</span><b id="distance">0.0 NM</b></div>
+ </section>
+ <div class="stage">
+  <canvas id="view" width="960" height="540" aria-label="Cessna aircraft flying over a generated landscape"></canvas>
+  <div id="overlay"><div class="dialog"><div style="font-size:48px">🛩️</div><h2>CESSNA EXPLORER</h2><p>Explore forests, deserts, lakes, oceans, mountains and snowy wilderness.</p><button class="primary" id="start">START FLIGHT</button></div></div>
+ </div>
+ <section class="info">
+  <div class="stat"><span>REGION</span><b id="region">Forest</b></div>
+  <div class="stat"><span>WEATHER</span><b id="weather">Clear</b></div>
+  <div class="stat"><span>WORLD SEED</span><b id="seed">—</b></div>
+ </section>
+ <section class="controls" aria-label="Flight controls">
+  <button id="left">↶ TURN LEFT</button><button id="climb">▲ CLIMB</button><button id="right">TURN RIGHT ↷</button>
+  <button id="slower">▼ SLOW DOWN</button><button id="level">● LEVEL WINGS</button><button id="faster">▲ SPEED UP</button>
+ </section>
+ <div class="actions"><button id="newWorld">🌍 Generate new world</button><button id="pause">Ⅱ Pause</button></div>
+ <p class="small">Keyboard: ← / → turn · ↑ / ↓ climb or descend · W / S change speed · Space levels the wings. On touchscreens, press and hold the buttons. This is an arcade game, not a real flight simulator or flight-training tool.</p>
+</main>
+<script>
+(() => {
+ "use strict";
+ const $ = id => document.getElementById(id);
+ const canvas = $("view"), ctx = canvas.getContext("2d");
+ const W = canvas.width, H = canvas.height;
+ const biomes = [
+  {name:"Forest",base:"#285b38",patch:"#477c46",accent:"#83b66b"},
+  {name:"Desert",base:"#b58a4d",patch:"#d3b16d",accent:"#eed49a"},
+  {name:"Mountains",base:"#526d7c",patch:"#849ba4",accent:"#e0e7e8"},
+  {name:"Lakes",base:"#205879",patch:"#347e9f",accent:"#85c8d8"},
+  {name:"Ocean",base:"#104d68",patch:"#267b96",accent:"#66b7c8"},
+  {name:"Snow",base:"#829da9",patch:"#bdcfd5",accent:"#f5f8fa"},
+  {name:"Autumn forest",base:"#70472e",patch:"#a46a3c",accent:"#d79a4f"}
+ ];
+ let world=[],seed=0,altitude=3500,airspeed=110,heading=90,distance=0,travel=0,bank=0,pitch=0;
+ let running=false,paused=false,raf=0,lastTime=0;
+ const held={left:false,right:false,up:false,down:false,fast:false,slow:false};
+ let random;
+ function makeWorld(){
+  seed=Math.floor(Math.random()*90000000)+10000000;
+  let state=seed>>>0;
+  random=()=>{state=(1664525*state+1013904223)>>>0;return state/4294967296};
+  world=Array.from({length:100},()=>({
+   biome:Math.floor(random()*biomes.length),
+   details:Array.from({length:32},random),
+   cloud:random(),
+   lakes:Array.from({length:5},random)
+  }));
+  altitude=3500;airspeed=110;heading=90;distance=0;travel=0;bank=0;pitch=0;
+  $("seed").textContent=String(seed);
+  $("region").textContent="Forest";
+ }
+ function currentSegment(){return world[Math.floor(travel/210)%world.length]}
+ function ellipse(x,y,rx,ry,color,rotation=0){
+  ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,rotation,0,Math.PI*2);ctx.fill();
+ }
+ function draw(){
+  const segment=currentSegment(), biome=biomes[segment.biome];
+  const sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,"#3f91c1");sky.addColorStop(.68,"#c4e6ed");sky.addColorStop(1,"#e8e9dc");
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  // Clouds drift slowly past the aircraft.
+  for(let i=0;i<8;i++){
+   const x=((i*151+travel*.42)%(W+150))-75, y=55+(i*53)%150;
+   ellipse(x,y,24,14,"rgba(255,255,255,.82)");
+   ellipse(x+22,y-9,28,19,"rgba(255,255,255,.82)");
+   ellipse(x+47,y,22,13,"rgba(255,255,255,.82)");
+  }
+  const horizon=292+pitch*2+(altitude-3500)*.012;
+  // Distant irregular skyline.
+  ctx.fillStyle=biome.base;ctx.beginPath();ctx.moveTo(0,horizon+30);
+  for(let x=0;x<=W;x+=20){
+   const n=segment.details[Math.floor(x/20)%segment.details.length];
+   ctx.lineTo(x,horizon-12-n*65);
+  }
+  ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();
+  // Ground texture.
+  for(let i=0;i<54;i++){
+   const x=((i*97+segment.details[i%32]*95+travel*.7)%(W+90))-45;
+   const y=horizon+25+(i*47)%Math.max(30,H-horizon-25);
+   const size=12+(i%5)*7;
+   ellipse(x,y,size*1.6,size*.65,biome.patch,(i%3)*.2);
+  }
+  if(segment.biome===0||segment.biome===6){
+   for(let i=0;i<100;i++){
+    const x=(i*59+travel*.58)%W, y=horizon+30+(i*43)%(H-horizon);
+    ellipse(x,y,5+(i%3)*2,7+(i%3)*2,segment.biome===0?"#17482e":"#684126");
+   }
+  }
+  if(segment.biome===2||segment.biome===5){
+   for(let i=0;i<18;i++){
+    const x=(i*61+travel*.25)%W,y=horizon+35+(i*31)%(H-horizon);
+    ctx.fillStyle=biome.accent;ctx.beginPath();ctx.moveTo(x-33,y+39);ctx.lineTo(x,y-48-(i%4)*9);ctx.lineTo(x+38,y+39);ctx.closePath();ctx.fill();
+   }
+  }
+  if(segment.biome===3||segment.biome===4){
+   for(let i=0;i<7;i++){
+    const x=(i*151+travel*.22)%W,y=horizon+50+(i%3)*55;
+    ellipse(x,y,45+i*9,17+i*2,biome.accent,-.12);
+   }
+  }
+  // Cessna-like top-down aircraft icon.
+  ctx.save();ctx.translate(W/2,H*.60);ctx.rotate(bank*.009);
+  ctx.fillStyle="#e9eef2";ctx.strokeStyle="#263e50";ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(0,-62);ctx.lineTo(10,-10);ctx.lineTo(78,15);ctx.lineTo(80,25);ctx.lineTo(10,17);ctx.lineTo(14,53);ctx.lineTo(32,64);ctx.lineTo(30,71);ctx.lineTo(0,62);ctx.lineTo(-30,71);ctx.lineTo(-32,64);ctx.lineTo(-14,53);ctx.lineTo(-10,17);ctx.lineTo(-80,25);ctx.lineTo(-78,15);ctx.lineTo(-10,-10);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle="#4b91b6";ctx.fillRect(-7,-25,14,30);ctx.restore();
+  $("alt").textContent=Math.round(altitude).toLocaleString()+" ft";
+  $("speed").textContent=Math.round(airspeed)+" kts";
+  $("heading").textContent=String(Math.round(heading+360)%360).padStart(3,"0")+"°";
+  $("distance").textContent=distance.toFixed(1)+" NM";
+  $("region").textContent=biome.name;
+  $("weather").textContent=segment.cloud>.72?"Partly cloudy":"Clear";
+ }
+ function loop(now){
+  if(!running||paused)return;
+  const dt=Math.min((now-lastTime)/16.667,2);lastTime=now;
+  const turn=(held.left?-1:0)+(held.right?1:0);
+  const vertical=(held.up?1:0)+(held.down?-1:0);
+  heading=(heading+turn*.85*dt+360)%360;
+  bank+=(turn*16-bank)*.13*dt;
+  pitch+=(vertical*9-pitch)*.1*dt;
+  altitude=Math.max(500,Math.min(12000,altitude+vertical*22*dt));
+  airspeed=Math.max(55,Math.min(160,airspeed+((held.fast?1:0)-(held.slow?1:0))*dt));
+  distance+=airspeed/3600*dt;
+  travel+=airspeed/110*dt;
+  draw();raf=requestAnimationFrame(loop);
+ }
+ function start(){
+  if(running&&!paused)return;
+  running=true;paused=false;$("overlay").style.display="none";
+  $("pause").textContent="Ⅱ Pause";lastTime=performance.now();
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+ }
+ function togglePause(){
+  if(!running)return;
+  paused=!paused;$("pause").textContent=paused?"▶ Resume":"Ⅱ Pause";
+  if(!paused){lastTime=performance.now();raf=requestAnimationFrame(loop)}
+ }
+ function bindButton(id,key){
+  const el=$(id);
+  const down=e=>{e.preventDefault();held[key]=true;el.setPointerCapture?.(e.pointerId)};
+  const up=e=>{e.preventDefault();held[key]=false};
+  el.addEventListener("pointerdown",down);
+  ["pointerup","pointercancel","lostpointercapture"].forEach(type=>el.addEventListener(type,up));
+ }
+ bindButton("left","left");bindButton("right","right");bindButton("climb","up");
+ bindButton("slower","slow");bindButton("faster","fast");
+ $("level").addEventListener("click",()=>{bank=0;pitch=0;held.left=held.right=held.up=held.down=false;draw()});
+ $("start").addEventListener("click",start);
+ $("pause").addEventListener("click",togglePause);
+ $("newWorld").addEventListener("click",()=>{makeWorld();draw();if(!running)$("overlay").style.display="grid"});
+ const keyMap={ArrowLeft:"left",ArrowRight:"right",ArrowUp:"up",ArrowDown:"down",w:"fast",W:"fast",s:"slow",S:"slow"};
+ window.addEventListener("keydown",e=>{
+  if(e.target.tagName==="INPUT")return;
+  if(keyMap[e.key]){e.preventDefault();held[keyMap[e.key]]=true}
+  if(e.code==="Space"){e.preventDefault();bank=0;pitch=0;draw()}
+ });
+ window.addEventListener("keyup",e=>{if(keyMap[e.key])held[keyMap[e.key]]=false});
+ window.addEventListener("blur",()=>Object.keys(held).forEach(k=>held[k]=false));
+ makeWorld();draw();
+})();
+</script>
+</body>
+</html>
